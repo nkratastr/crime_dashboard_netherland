@@ -2,6 +2,8 @@
 
 End-to-end data engineering project that ingests Dutch crime statistics from CBS Open Data, transforms them into a star schema, loads into PostgreSQL/PostGIS, and serves an interactive Streamlit dashboard with a choropleth heatmap.
 
+![Crime rate per 1,000 inhabitants by Dutch municipality (2025)](docs/dashboard_heatmap.png)
+
 ## Architecture
 
 ```

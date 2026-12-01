@@ -17,6 +17,30 @@ from src.database.connection import engine
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
 
+# CBS crime types are hierarchical (e.g. "1 Vermogensmisdrijven" contains "11 ...",
+# which contains "111 ..."), so summing every type counts the same crime several
+# times. "All" therefore uses CBS's own grand-total row instead.
+TOTAL_CRIME_NAME = "Misdrijven, totaal"
+
+
+def select_crime_type(df: pd.DataFrame, selected_crime: str) -> pd.DataFrame:
+    """Return the rows for one crime type; "All" maps to the CBS total row."""
+    crime_name = TOTAL_CRIME_NAME if selected_crime == "All" else selected_crime
+    return df[df["crime_name"] == crime_name]
+
+
+def population_weighted_rate(agg: pd.DataFrame) -> float:
+    """National rate per 1,000: total crimes divided by total population.
+
+    Population is not stored, so it is derived per municipality as
+    crimes / rate * 1000. Municipalities with a missing or zero rate are skipped.
+    """
+    valid = agg[(agg["avg_rate_per_1000"] > 0) & agg["total_crimes"].notna()]
+    population = (valid["total_crimes"] / valid["avg_rate_per_1000"] * 1000).sum()
+    if population == 0:
+        return float("nan")
+    return valid["total_crimes"].sum() / population * 1000
+
 st.set_page_config(
     page_title="Netherlands Crime Dashboard",
     page_icon=":bar_chart:",
@@ -98,7 +122,7 @@ def build_choropleth(
     has_data = map_data[map_data["has_data"]].copy()
     no_data = map_data[~map_data["has_data"]].copy()
 
-    fig = px.choropleth_mapbox(
+    fig = px.choropleth_map(
         has_data,
         geojson=geojson,
         locations="region_code",
@@ -111,7 +135,7 @@ def build_choropleth(
             value_col: ":.1f",
         },
         labels={value_col: metric_label},
-        mapbox_style="carto-positron",
+        map_style="carto-positron",
         center={"lat": 52.2, "lon": 5.3},
         zoom=6.3,
         opacity=0.7,
@@ -119,7 +143,7 @@ def build_choropleth(
 
     if not no_data.empty:
         no_data[value_col] = 0
-        fig_gray = px.choropleth_mapbox(
+        fig_gray = px.choropleth_map(
             no_data,
             geojson=geojson,
             locations="region_code",
@@ -127,7 +151,7 @@ def build_choropleth(
             color_discrete_sequence=["#d3d3d3"],
             hover_name="region_name",
             hover_data={"region_code": False},
-            mapbox_style="carto-positron",
+            map_style="carto-positron",
             center={"lat": 52.2, "lon": 5.3},
             zoom=6.3,
             opacity=0.5,
@@ -149,9 +173,7 @@ def filter_and_aggregate(
     _df: pd.DataFrame, selected_year: int, selected_crime: str,
 ) -> pd.DataFrame:
     """Cache filtered + aggregated data per filter combination."""
-    filtered = _df[_df["year"] == selected_year].copy()
-    if selected_crime != "All":
-        filtered = filtered[filtered["crime_name"] == selected_crime]
+    filtered = select_crime_type(_df[_df["year"] == selected_year], selected_crime).copy()
 
     agg = (
         filtered.groupby(["region_code", "region_name"])
@@ -194,7 +216,7 @@ def main() -> None:
     years = sorted(df["year"].unique())
     selected_year = st.sidebar.selectbox("Year", years, index=len(years) - 1, key="year_filter")
 
-    crime_types = sorted(df["crime_name"].unique())
+    crime_types = sorted(c for c in df["crime_name"].unique() if c != TOTAL_CRIME_NAME)
     selected_crime = st.sidebar.selectbox("Crime Type", ["All"] + crime_types, key="crime_filter")
 
     st.sidebar.divider()
@@ -237,7 +259,7 @@ def main() -> None:
         st.metric("Total Registered Crimes", f"{agg_with_data['total_crimes'].sum():,.0f}")
     with col2:
         if not agg_with_data.empty:
-            st.metric("Avg Rate per 1,000", f"{agg_with_data['avg_rate_per_1000'].mean():,.1f}")
+            st.metric("Avg Rate per 1,000", f"{population_weighted_rate(agg_with_data):,.1f}")
         else:
             st.metric("Avg Rate per 1,000", "N/A")
     with col3:
@@ -277,9 +299,7 @@ def main() -> None:
         st.plotly_chart(fig_bar, use_container_width=True)
 
         st.subheader(f"National Trend - {crime_label}")
-        trend_df = df.copy()
-        if selected_crime != "All":
-            trend_df = trend_df[trend_df["crime_name"] == selected_crime]
+        trend_df = select_crime_type(df, selected_crime)
         yearly = (
             trend_df.groupby("year")
             .agg(total_crimes=("registered_crimes", "sum"))

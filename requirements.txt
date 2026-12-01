@@ -10,3 +10,4 @@ streamlit-folium>=0.18
 plotly>=5.18
 requests>=2.31
 python-dotenv>=1.0
+shapely>=2.0
